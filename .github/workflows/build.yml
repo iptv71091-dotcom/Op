@@ -64,6 +64,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+                  <uses-permission android:name="android.permission.READ_CALL_LOG"/>
+
               <application
                   android:label="Noise Game"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -123,7 +125,15 @@ jobs:
           cat > app/src/main/java/com/example/callblocker/MainActivity.java <<'EOF_6'
           package com.example.callblocker;
 
+          import android.Manifest;
           import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.pm.PackageManager;
+          import android.database.Cursor;
+          import android.provider.CallLog;
+          import java.text.SimpleDateFormat;
+          import java.util.Date;
+          import java.util.Locale;
           import android.app.role.RoleManager;
           import android.content.Intent;
           import android.content.SharedPreferences;
@@ -153,6 +163,7 @@ jobs:
               private boolean unlocked = false;
               private boolean askingRole = false;
               private boolean mainShown = false;
+              private boolean inLog = false;
 
               static String hash(String s) {
                   try {
@@ -178,7 +189,7 @@ jobs:
                       showLock();
                   } else if (!mainShown) {
                       showMain();
-                  } else {
+                  } else if (!inLog) {
                       load();
                   }
               }
@@ -193,6 +204,7 @@ jobs:
 
               private void showLock() {
                   mainShown = false;
+                  inLog = false;
                   final String saved = sp.getString("pw", null);
 
                   LinearLayout root = new LinearLayout(this);
@@ -247,6 +259,7 @@ jobs:
 
               private void showMain() {
                   mainShown = true;
+                  inLog = false;
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
@@ -303,6 +316,10 @@ jobs:
                   root.addView(title);
                   root.addView(sw);
                   root.addView(status);
+                  Button logBtn = new Button(this);
+                  logBtn.setText("Call log dekho (incoming / outgoing)");
+                  logBtn.setOnClickListener(v -> showLog());
+                  root.addView(logBtn);
                   root.addView(input);
                   root.addView(add);
                   root.addView(hint);
@@ -334,6 +351,108 @@ jobs:
                   super.onActivityResult(r, c, d);
                   askingRole = false;
                   if (mainShown) load();
+              }
+
+              private void showLog() {
+                  if (checkSelfPermission(Manifest.permission.READ_CALL_LOG)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      askingRole = true;
+                      requestPermissions(new String[]{Manifest.permission.READ_CALL_LOG}, 2);
+                      return;
+                  }
+                  inLog = true;
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(30, 50, 30, 30);
+
+                  TextView title = new TextView(this);
+                  title.setText("Call Log (number par tap karke block karo)");
+                  title.setTextSize(18);
+                  title.setPadding(0, 0, 0, 20);
+
+                  Button back = new Button(this);
+                  back.setText("Wapas");
+                  back.setOnClickListener(v -> showMain());
+
+                  final List<String> rows = new ArrayList<>();
+                  final List<String> nums = new ArrayList<>();
+                  SimpleDateFormat fmt = new SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault());
+
+                  try (Cursor c = getContentResolver().query(
+                          CallLog.Calls.CONTENT_URI,
+                          new String[]{CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE,
+                                  CallLog.Calls.DURATION, CallLog.Calls.CACHED_NAME},
+                          null, null, CallLog.Calls.DATE + " DESC")) {
+                      int n = 0;
+                      while (c != null && c.moveToNext() && n < 300) {
+                          String number = c.getString(0);
+                          int type = c.getInt(1);
+                          long date = c.getLong(2);
+                          long dur = c.getLong(3);
+                          String name = c.getString(4);
+                          String t;
+                          switch (type) {
+                              case CallLog.Calls.INCOMING_TYPE: t = "Incoming"; break;
+                              case CallLog.Calls.OUTGOING_TYPE: t = "Outgoing"; break;
+                              case CallLog.Calls.MISSED_TYPE: t = "Missed"; break;
+                              case CallLog.Calls.REJECTED_TYPE: t = "Rejected"; break;
+                              case CallLog.Calls.BLOCKED_TYPE: t = "Blocked"; break;
+                              default: t = "Other";
+                          }
+                          String who = (number == null || number.isEmpty()) ? "Unknown" : number;
+                          if (name != null && !name.isEmpty()) who = who + " (" + name + ")";
+                          rows.add(t + "  -  " + who + "\n" + fmt.format(new Date(date))
+                                  + "  |  " + (dur / 60) + "m " + (dur % 60) + "s");
+                          nums.add(number == null ? "" : number);
+                          n++;
+                      }
+                  } catch (Exception e) {
+                      Toast.makeText(this, "Call log nahi padh paya", Toast.LENGTH_SHORT).show();
+                  }
+
+                  ListView lv = new ListView(this);
+                  lv.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows));
+                  lv.setOnItemClickListener((p, view, pos, id) -> {
+                      final String num = BlockerService.norm(nums.get(pos));
+                      if (num.length() < 3) return;
+                      new AlertDialog.Builder(this)
+                              .setMessage(nums.get(pos) + " ko block list mein jodein?")
+                              .setPositiveButton("Haan", (d, w) -> {
+                                  Set<String> s = new HashSet<>(
+                                          sp.getStringSet("numbers", new HashSet<String>()));
+                                  s.add(num);
+                                  sp.edit().putStringSet("numbers", s).apply();
+                                  Toast.makeText(this, "Jod diya", Toast.LENGTH_SHORT).show();
+                              })
+                              .setNegativeButton("Nahi", null)
+                              .show();
+                  });
+
+                  root.addView(title);
+                  root.addView(back);
+                  root.addView(lv);
+                  setContentView(root);
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+                  super.onRequestPermissionsResult(code, perms, res);
+                  askingRole = false;
+                  if (code == 2 && res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+                      showLog();
+                  } else if (code == 2) {
+                      Toast.makeText(this, "Call log permission chahiye", Toast.LENGTH_SHORT).show();
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (inLog) {
+                      showMain();
+                  } else {
+                      super.onBackPressed();
+                  }
               }
           }
           EOF_6
