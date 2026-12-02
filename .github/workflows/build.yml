@@ -65,7 +65,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
               <application
-                  android:label="Call Blocker"
+                  android:label="Noise Game"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
                   <activity
@@ -138,6 +138,7 @@ jobs:
           import android.widget.Switch;
           import android.widget.TextView;
           import android.widget.Toast;
+          import java.security.MessageDigest;
           import java.util.ArrayList;
           import java.util.Collections;
           import java.util.HashSet;
@@ -149,11 +150,103 @@ jobs:
               private SharedPreferences sp;
               private ArrayAdapter<String> adapter;
               private final List<String> items = new ArrayList<>();
+              private boolean unlocked = false;
+              private boolean askingRole = false;
+              private boolean mainShown = false;
+
+              static String hash(String s) {
+                  try {
+                      byte[] d = MessageDigest.getInstance("SHA-256").digest(s.getBytes("UTF-8"));
+                      StringBuilder sb = new StringBuilder();
+                      for (byte x : d) sb.append(String.format("%02x", x));
+                      return sb.toString();
+                  } catch (Exception e) {
+                      return s;
+                  }
+              }
 
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   sp = getSharedPreferences("cb", MODE_PRIVATE);
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  if (!unlocked) {
+                      showLock();
+                  } else if (!mainShown) {
+                      showMain();
+                  } else {
+                      load();
+                  }
+              }
+
+              @Override
+              protected void onStop() {
+                  super.onStop();
+                  if (!askingRole && !isChangingConfigurations()) {
+                      unlocked = false;
+                  }
+              }
+
+              private void showLock() {
+                  mainShown = false;
+                  final String saved = sp.getString("pw", null);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER);
+                  root.setPadding(60, 60, 60, 60);
+
+                  TextView title = new TextView(this);
+                  title.setText(saved == null ? "Naya password banao" : "Password daalo");
+                  title.setTextSize(22);
+                  title.setGravity(Gravity.CENTER);
+
+                  final EditText p1 = new EditText(this);
+                  p1.setHint("Password");
+                  p1.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+
+                  final EditText p2 = new EditText(this);
+                  p2.setHint("Password dobara daalo");
+                  p2.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+
+                  Button go = new Button(this);
+                  go.setText(saved == null ? "Password set karo" : "Open");
+                  go.setOnClickListener(v -> {
+                      String a = p1.getText().toString();
+                      if (saved == null) {
+                          if (a.length() < 4) {
+                              Toast.makeText(this, "Kam se kam 4 character", Toast.LENGTH_SHORT).show();
+                          } else if (!a.equals(p2.getText().toString())) {
+                              Toast.makeText(this, "Dono password alag hain", Toast.LENGTH_SHORT).show();
+                          } else {
+                              sp.edit().putString("pw", hash(a)).apply();
+                              unlocked = true;
+                              showMain();
+                          }
+                      } else {
+                          if (hash(a).equals(saved)) {
+                              unlocked = true;
+                              showMain();
+                          } else {
+                              Toast.makeText(this, "Galat password", Toast.LENGTH_SHORT).show();
+                              p1.setText("");
+                          }
+                      }
+                  });
+
+                  root.addView(title);
+                  root.addView(p1);
+                  if (saved == null) root.addView(p2);
+                  root.addView(go);
+                  setContentView(root);
+              }
+
+              private void showMain() {
+                  mainShown = true;
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
@@ -218,6 +311,7 @@ jobs:
 
                   RoleManager rm = getSystemService(RoleManager.class);
                   if (!rm.isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION)) {
+                      askingRole = true;
                       startActivityForResult(
                               rm.createRequestRoleIntent(RoleManager.ROLE_CALL_REDIRECTION), 1);
                   }
@@ -236,12 +330,10 @@ jobs:
               }
 
               @Override
-              protected void onResume() { super.onResume(); load(); }
-
-              @Override
               protected void onActivityResult(int r, int c, Intent d) {
                   super.onActivityResult(r, c, d);
-                  load();
+                  askingRole = false;
+                  if (mainShown) load();
               }
           }
           EOF_6
